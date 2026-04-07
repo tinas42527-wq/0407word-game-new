@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>手語大富翁：多色代表版</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.2/dist/confetti.browser.min.js"></script>
+    <style>
+        .board-wrapper { 
+            height: 80vh; 
+            background: #cbd5e1; 
+            border-radius: 2rem; 
+            padding: 20px; 
+            box-shadow: inset 0 4px 15px rgba(0,0,0,0.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .board-container { 
+            display: grid; 
+            gap: 8px; 
+            width: 100%; 
+            height: 100%;
+        }
+
+        .cell { 
+            min-height: 0; 
+            border-radius: 0.75rem; 
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1); 
+            transition: all 0.3s ease; 
+            display: flex; 
+            flex-direction: column;
+            align-items: center; 
+            justify-content: center; 
+            position: relative; 
+            overflow: hidden;
+            background: white;
+        }
+
+        .board-center {
+            grid-column: 2 / -2;
+            grid-row: 2 / -2;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(255,255,255,0.3);
+            border-radius: 1rem;
+            pointer-events: none;
+        }
+
+        /* 加大代表物尺寸並強化陰影 */
+        .player-token { 
+            width: 18px; 
+            height: 18px; 
+            border-radius: 50%; 
+            border: 2px solid white; 
+            margin: 1px; 
+            box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+            transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); 
+        }
+
+        .modal-overlay { background-color: rgba(15, 23, 42, 0.95); z-index: 100; }
+        
+        .cell-word { 
+            font-weight: 900; 
+            word-break: break-all; 
+            line-height: 1; 
+            text-align: center; 
+            width: 95%; 
+            letter-spacing: -0.02em;
+            color: #0f172a;
+        }
+        
+        .cell-pts {
+            font-weight: 900;
+            color: #059669;
+            margin-top: 4px;
+            background: #ecfdf5;
+            padding: 2px 6px;
+            border-radius: 6px;
+            line-height: 1;
+        }
+
+        .custom-scroll::-webkit-scrollbar { width: 6px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+        .score-btn { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 8px; font-size: 18px; font-weight: 900; }
+        
+        @keyframes start-glow { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.1); opacity: 0.8; } }
+        .start-text { animation: start-glow 2s infinite ease-in-out; }
+        .cry-anim { animation: shake 0.5s infinite; font-size: 8rem; }
+        @keyframes shake { 0% { transform: translate(1px, 1px) rotate(0deg); } 10% { transform: translate(-1px, -2px) rotate(-1deg); } 20% { transform: translate(-3px, 0px) rotate(1deg); } 100% { transform: translate(1px, 1px) rotate(0deg); } }
+    </style>
+</head>
+<body class="bg-slate-100 font-sans">
+
+<div id="app" class="max-w-[1600px] mx-auto p-4">
+    <div class="flex flex-wrap gap-3 mb-6">
+        <div v-for="(team, index) in teams" :key="index" @click="currentTeamIdx = index"
+             :class="['flex-1 min-w-[180px] p-4 rounded-2xl border-4 cursor-pointer transition-all bg-white shadow-sm', currentTeamIdx === index ? 'shadow-lg scale-105' : 'opacity-70']"
+             :style="{ borderColor: currentTeamIdx === index ? team.color : 'transparent' }">
+            <div class="flex justify-between items-center text-[10px] font-bold text-slate-400 mb-1">
+                <span class="flex items-center gap-2">
+                    <div :style="{ backgroundColor: team.color }" class="w-4 h-4 rounded-full border border-slate-200"></div>
+                    <input v-model="team.name" @change="saveData" @click.stop class="bg-transparent border-none w-24 outline-none text-slate-800 font-black text-sm">
+                </span>
+                <span class="font-mono text-xs">#{{ team.pos + 1 }}</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <div class="text-4xl font-black" :style="{ color: team.color }">{{ team.score }}<span class="text-xs ml-1 font-bold text-slate-400">PTS</span></div>
+                <div class="flex flex-col gap-1" @click.stop>
+                    <button @click="manualScore(index, 1)" class="score-btn bg-emerald-50 text-emerald-600">＋</button>
+                    <button @click="manualScore(index, -1)" class="score-btn bg-rose-50 text-rose-600">－</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div class="space-y-4">
+            <div class="bg-white p-5 rounded-3xl shadow-md border-b-8" :style="{ borderColor: teams[currentTeamIdx]?.color }">
+                <div class="text-center mb-3">
+                    <p class="text-xs font-bold text-slate-400">輪到誰？</p>
+                    <h2 class="text-2xl font-black uppercase" :style="{ color: teams[currentTeamIdx]?.color }">{{ teams[currentTeamIdx]?.name }}</h2>
+                </div>
+                
+                <button @click="rollDice" :disabled="showModal || isActing" 
+                        class="w-full text-white text-3xl font-black py-5 rounded-2xl shadow-xl active:scale-95 disabled:opacity-50 transition-all mb-2"
+                        :style="{ backgroundColor: teams[currentTeamIdx]?.color }">
+                    🎲 擲骰子
+                </button>
+                
+                <div class="text-center mb-4">
+                    <p class="text-[10px] text-slate-400 font-bold italic">本輪點數池：
+                        <span v-for="r in usedRolls" class="inline-block bg-slate-100 px-2 rounded mx-0.5">{{ r }}</span>
+                    </p>
+                </div>
+
+                <div class="mb-6 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                    <div class="flex justify-between text-xs font-bold text-slate-500 mb-2">
+                        <span>棋盤邊長</span>
+                        <span class="text-slate-700 font-black">{{ boardSideNum }} 格 (共 {{ boardSize }} 格)</span>
+                    </div>
+                    <input type="range" v-model.number="boardSideNum" min="4" max="15" @change="updateBoardSize" class="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-slate-600">
+                </div>
+
+                <div class="space-y-3">
+                    <button @click="buildBoard" class="w-full py-3 bg-amber-500 hover:bg-amber-600 text-white font-black rounded-xl text-sm shadow-md transition-all">🔀 重新洗牌單詞</button>
+                    <button @click="resetGame" class="w-full py-3 bg-rose-100 hover:bg-rose-200 text-rose-600 font-black rounded-xl text-sm shadow-sm transition-all">🧹 重置全部進度</button>
+                    <div class="grid grid-cols-2 gap-2">
+                        <button @click="addTeam" class="py-2 bg-emerald-50 text-emerald-600 rounded-xl text-xs font-bold border border-emerald-100">➕ 增隊</button>
+                        <button @click="removeTeam" class="py-2 bg-rose-50 text-rose-500 rounded-xl text-xs font-bold border border-rose-100">❌ 減隊</button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="bg-white p-5 rounded-3xl shadow-sm border-b-4 border-slate-200">
+                <h3 class="font-black text-slate-700 text-sm mb-2 italic">單詞庫管理</h3>
+                <div class="space-y-1 max-h-[20vh] overflow-y-auto pr-2 custom-scroll">
+                    <div v-for="(word, idx) in words" :key="idx" class="flex gap-1">
+                        <input :id="'word-input-'+idx" v-model="words[idx]" 
+                               @input="saveAndBuild" 
+                               @keydown.enter.prevent="handleEnter(idx)" 
+                               @keydown.backspace="handleBackspace($event, idx)" 
+                               class="w-full bg-slate-50 border-2 border-transparent focus:border-indigo-300 rounded-lg px-2 py-1.5 text-sm outline-none transition-all">
+                        <button @click="removeWord(idx)" class="text-slate-300 hover:text-rose-500 px-1">✕</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-3">
+            <div class="board-wrapper border-4 border-white shadow-2xl">
+                <div class="board-container" :style="gridStyle">
+                    <div v-for="(cell, index) in board" :key="index" 
+                         :class="['cell border-2', isAnyTeamHere(index) ? 'border-slate-400 ring-4 ring-slate-200/50 z-10' : 'border-slate-100']"
+                         :style="getCellStyle(index)">
+                        
+                        <span class="absolute top-1 left-1.5 text-[11px] text-slate-400 font-black font-mono">#{{ index+1 }}</span>
+                        
+                        <div class="absolute top-1 right-1 flex flex-wrap justify-end gap-0.5 max-w-[60px]">
+                            <div v-for="team in teamsAt(index)" class="player-token" :style="{ backgroundColor: team.color }"></div>
+                        </div>
+
+                        <div class="flex flex-col items-center justify-center w-full p-2">
+                            <template v-if="cell.type === 'word'">
+                                <div class="cell-word" :style="{ fontSize: dynamicFontSize }">{{ cell.content }}</div>
+                                <div class="cell-pts" :style="{ fontSize: dynamicPtsSize }">{{ cell.points }}P</div>
+                            </template>
+                            <template v-else-if="cell.type === 'event'"><div class="text-4xl">🎁</div></template>
+                            <template v-else>
+                                <div class="start-text font-black text-indigo-600 text-2xl tracking-tighter italic">START</div>
+                            </template>
+                        </div>
+                    </div>
+
+                    <div class="board-center">
+                        <h1 class="text-6xl font-black text-slate-300 opacity-40 uppercase tracking-widest">Sign Game</h1>
+                        <p class="text-slate-400 font-black mt-2 text-xl">手語大富翁：全彩競賽</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div v-if="showModal" class="modal-overlay fixed inset-0 flex items-center justify-center p-4">
+        <div class="bg-white rounded-[3rem] p-8 max-w-xl w-full text-center shadow-2xl border-t-[24px]" :style="{ borderColor: teams[currentTeamIdx].color }">
+            <div v-if="isFailed" class="cry-anim mb-4">😭</div>
+            <div v-else>
+                <div class="mb-4 inline-block px-8 py-3 rounded-full font-black text-2xl text-white shadow-lg" :style="{ backgroundColor: teams[currentTeamIdx].color }">
+                    🎲 擲出了 {{ lastRoll }} 點！
+                </div>
+                <p class="font-black text-slate-400 text-lg mb-2 tracking-widest">{{ currentCell.type === 'event' ? '🍀 命運事件' : teams[currentTeamIdx].name + ' 挑戰中' }}</p>
+                <h2 class="text-4xl md:text-6xl font-black text-slate-900 mb-8 leading-tight">{{ currentCell.type === 'event' ? randomEvent.desc : currentCell.content }}</h2>
+                <div v-if="randomEvent.points !== undefined || currentCell.type === 'word'" class="flex flex-col items-center justify-center mb-10">
+                    <div class="bg-yellow-400 px-12 py-4 rounded-2xl shadow-xl transform -rotate-2 border-4 border-black">
+                        <div class="text-6xl font-black text-white" style="text-shadow: 3px 3px 0 #000;">
+                            {{ currentCell.type === 'event' ? (randomEvent.points > 0 ? '+'+randomEvent.points : randomEvent.points) : '+'+currentCell.points }}
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="flex flex-col gap-4">
+                <template v-if="!isFailed">
+                    <button @click="handleSuccess" :disabled="isActing" 
+                            class="w-full text-white text-4xl font-black py-6 rounded-3xl shadow-lg active:translate-y-1 transition-all"
+                            :style="{ backgroundColor: teams[currentTeamIdx].color }">
+                        ✅ 完成挑戰
+                    </button>
+                    <button v-if="currentCell.type === 'word'" @click="handleFailure" :disabled="isActing" class="w-full bg-slate-100 text-slate-500 text-2xl font-black py-4 rounded-2xl hover:bg-rose-500 hover:text-white transition-colors">❌ 失敗</button>
+                </template>
+                <div v-else class="text-3xl font-black text-rose-500">下次再加油！</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const { createApp, ref, computed, nextTick, onMounted } = Vue;
+
+createApp({
+    setup() {
+        const boardSideNum = ref(8);
+        const currentTeamIdx = ref(0);
+        const showModal = ref(false);
+        const isActing = ref(false); 
+        const isFailed = ref(false); 
+        const lastRoll = ref(0);
+        const usedRolls = ref([]);
+
+        // 預設隊伍顏色池
+        const colorPalette = ['#ef4444', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#f97316', '#06b6d4', '#ec4899'];
+
+        const words = ref(['謝謝', '你好', '老師', '同學', '學習', '吃飯', '睡覺', '高興', '朋友', '幫助', '學校', '看見', '聽見']);
+        const teams = ref([
+            { name: '第一組', score: 0, pos: 0, color: colorPalette[0] }, 
+            { name: '第二組', score: 0, pos: 0, color: colorPalette[1] }
+        ]);
+        const randomEvent = ref({});
+        const board = ref([]);
+
+        const boardSize = computed(() => (boardSideNum.value * 4) - 4);
+
+        const getCellStyle = (index) => {
+            const s = boardSideNum.value;
+            let row, col;
+            if (index < s) { row = 1; col = index + 1; }
+            else if (index < 2 * s - 1) { row = index - s + 2; col = s; }
+            else if (index < 3 * s - 2) { row = s; col = s - (index - (2 * s - 2)); }
+            else { row = s - (index - (3 * s - 3)); col = 1; }
+            return { gridRow: row, gridColumn: col };
+        };
+
+        const gridStyle = computed(() => ({
+            gridTemplateColumns: `repeat(${boardSideNum.value}, 1fr)`,
+            gridTemplateRows: `repeat(${boardSideNum.value}, 1fr)`
+        }));
+
+        const dynamicFontSize = computed(() => {
+            const base = boardSideNum.value;
+            if (base <= 6) return '2rem';
+            if (base <= 8) return '1.5rem';
+            return '1.1rem';
+        });
+
+        const dynamicPtsSize = computed(() => boardSideNum.value <= 8 ? '1rem' : '0.8rem');
+
+        const rollDice = () => {
+            if (usedRolls.value.length >= teams.value.length) usedRolls.value = [];
+            let steps;
+            let safety = 0;
+            do { steps = Math.floor(Math.random() * 6) + 1; safety++; } 
+            while (usedRolls.value.includes(steps) && safety < 100);
+            usedRolls.value.push(steps);
+            lastRoll.value = steps;
+            const team = teams.value[currentTeamIdx.value];
+            team.pos = (team.pos + steps) % boardSize.value;
+            const cell = board.value[team.pos];
+            if(cell.type === 'event') {
+                const events = [
+                    { desc: '🌟 用手語讚美大家', points: 10 },
+                    { desc: '❤️ 手語比出最愛食物', points: 5 },
+                    { desc: '😱 遇到強盜！分數減半', action: 'robbed' },
+                    { desc: '🕵️ 小偷出沒，扣 5 分', points: -5 },
+                    { desc: '🎰 幸運互換！每組分你 2 分', action: 'lucky_all' },
+                    { desc: '🍌 踩到香蕉，扣 2 分', points: -2 },
+                    { desc: '🧧 撿到紅包，加 3 分', points: 3 }
+                ];
+                randomEvent.value = events[Math.floor(Math.random() * events.length)];
+            }
+            setTimeout(() => { if(cell.type !== 'start') showModal.value = true; else finishMove(); }, 300);
+        };
+
+        const finishMove = () => { 
+            isFailed.value = false; isActing.value = false; showModal.value = false; 
+            currentTeamIdx.value = (currentTeamIdx.value + 1) % teams.value.length; 
+            saveData(); 
+        };
+
+        const handleSuccess = () => {
+            isActing.value = true;
+            const cell = board.value[teams.value[currentTeamIdx.value].pos];
+            const currentTeam = teams.value[currentTeamIdx.value];
+            if (cell.type === 'event') {
+                const e = randomEvent.value;
+                if (e.action === 'robbed') currentTeam.score = Math.floor(currentTeam.score / 2);
+                else if (e.action === 'lucky_all') {
+                    triggerSuccess();
+                    teams.value.forEach((t, idx) => { if (idx !== currentTeamIdx.value) { t.score = Math.max(0, t.score - 2); currentTeam.score += 2; } });
+                } else { if (e.points > 0) triggerSuccess(); currentTeam.score += e.points; }
+                if ((e.points !== undefined && e.points < 0) || e.action === 'robbed') { 
+                    isFailed.value = true; setTimeout(() => finishMove(), 1200); return; 
+                }
+            } else { triggerSuccess(); currentTeam.score += (cell.points || 0); }
+            setTimeout(() => finishMove(), 800);
+        };
+
+        const buildBoard = () => {
+            let b = [{ type: 'start' }];
+            let wordList = words.value.filter(w => w.trim() !== '');
+            if (wordList.length === 0) wordList = ['手語'];
+            for(let i=1; i < boardSize.value; i++) {
+                if(i % 4 === 0) b.push({ type: 'event' });
+                else b.push({ content: wordList[Math.floor(Math.random() * wordList.length)], type: 'word', points: Math.floor(Math.random()*5)+1 });
+            }
+            board.value = b;
+        };
+
+        const updateBoardSize = () => { buildBoard(); teams.value.forEach(t => t.pos = 0); saveData(); };
+        const triggerSuccess = () => {
+            const end = Date.now() + 800;
+            (function frame() {
+                confetti({ particleCount: 12, angle: 60, spread: 70, origin: { x: 0, y: 0.6 } });
+                confetti({ particleCount: 12, angle: 120, spread: 70, origin: { x: 1, y: 0.6 } });
+                if (Date.now() < end) requestAnimationFrame(frame);
+            }());
+        };
+        const handleFailure = () => { isFailed.value = true; isActing.value = true; setTimeout(() => finishMove(), 1200); };
+        const saveData = () => {
+            const data = { words: words.value.filter(w => w !== ''), teams: teams.value.map(t => ({name: t.name, score: t.score, color: t.color})), boardSideNum: boardSideNum.value };
+            localStorage.setItem('signGameColorMode', JSON.stringify(data));
+        };
+        const saveAndBuild = () => { saveData(); buildBoard(); };
+        const manualScore = (index, val) => { teams.value[index].score += val; saveData(); };
+        
+        // 增隊時自動分配不同顏色
+        const addTeam = () => { 
+            const newIndex = teams.value.length;
+            const newColor = colorPalette[newIndex % colorPalette.length];
+            teams.value.push({ name: `第${newIndex+1}組`, score: 0, pos: 0, color: newColor }); 
+            saveData(); 
+        };
+        const removeTeam = () => { if(teams.value.length > 1) { teams.value.pop(); usedRolls.value = []; } saveData(); };
+        const handleEnter = async (idx) => {
+            words.value.splice(idx + 1, 0, '');
+            await nextTick();
+            document.getElementById(`word-input-${idx + 1}`).focus();
+            saveAndBuild();
+        };
+        const handleBackspace = async (e, idx) => {
+            if (words.value[idx] === '' && words.value.length > 1) {
+                e.preventDefault(); words.value.splice(idx, 1);
+                await nextTick();
+                const prevInput = document.getElementById(`word-input-${idx - 1}`);
+                if (prevInput) prevInput.focus();
+                saveAndBuild();
+            }
+        };
+        const removeWord = (idx) => { if (words.value.length > 1) words.value.splice(idx, 1); else words.value[0] = ''; saveAndBuild(); };
+
+        onMounted(() => {
+            const saved = localStorage.getItem('signGameColorMode');
+            if (saved) {
+                const p = JSON.parse(saved);
+                words.value = p.words || words.value;
+                boardSideNum.value = p.boardSideNum || 8;
+                // 若存檔有隊伍資訊則載入，否則使用預設
+                if(p.teams) {
+                    teams.value = p.teams.map(t => ({...t, pos: 0}));
+                }
+            }
+            buildBoard();
+        });
+
+        return {
+            boardSideNum, boardSize, teams, currentTeamIdx, showModal, words, board, isActing, isFailed, lastRoll, usedRolls,
+            gridStyle, getCellStyle, dynamicFontSize, dynamicPtsSize,
+            currentCell: computed(() => board.value[teams.value[currentTeamIdx.value]?.pos] || board.value[0]),
+            randomEvent, rollDice, handleSuccess, handleFailure, manualScore, addTeam, removeTeam,
+            teamsAt: (pos) => teams.value.filter(t => t.pos === pos),
+            isAnyTeamHere: (pos) => teams.value.some(t => t.pos === pos),
+            resetGame: () => { if(confirm('重置所有得分與位置？')) { teams.value.forEach(t=>{t.score=0; t.pos=0;}); usedRolls.value = []; saveData(); } },
+            handleEnter, handleBackspace, removeWord, saveAndBuild, buildBoard, updateBoardSize
+        };
+    }
+}).mount('#app');
+</script>
+</body>
+</html>
